@@ -63,11 +63,22 @@ async function snapshot(page) {
       });
       i++;
     }
+    const links = [];
+    const seenL = new Set();
+    for (const a of document.querySelectorAll('a[href]')) {
+      const href = a.href || '';
+      const text = (a.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+      if (!/^https?:\/\//.test(href) || seenL.has(href) || text.length < 8) continue;
+      seenL.add(href);
+      links.push({ text, href });
+      if (links.length >= 60) break;
+    }
     return {
       title: document.title,
       url: location.href,
       text: (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n').slice(0, 7000),
       elements: els,
+      links,
     };
   });
 }
@@ -110,9 +121,9 @@ Use "done" ONLY if you are on a real content page (not a search results page) th
 function topResults(snap) {
   // Keep search-engine order (best first); skip video/social pages with no readable text.
   const seen = new Set();
-  return snap.elements.filter(e => {
-    if (e.tag !== 'a' || !e.href || !/^https?:\/\//.test(e.href)) return false;
-    if (/(duckduckgo\.com|bing\.com|microsoft\.com|brave\.com|google\.|youtube\.com|youtu\.be|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com)/.test(e.href)) return false;
+  return (snap.links || snap.elements).filter(e => {
+    if ((e.tag && e.tag !== 'a') || !e.href || !/^https?:\/\//.test(e.href)) return false;
+    if (/(duckduckgo\.com|bing\.com|microsoft\.com|brave\.com|google\.|youtube\.com|youtu\.be|reddit\.com|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com)/.test(e.href)) return false;
     if (e.text.trim().length < 8 || dangerInElement(e.text)) return false;
     if (seen.has(e.href)) return false;
     seen.add(e.href);
@@ -184,8 +195,9 @@ export async function runTask(task, emit, taskId) {
         await page.waitForLoadState('domcontentloaded', { timeout: 15000 }).catch(() => {});
       } catch (err) {
         // Heavy pages may time out after content arrived; continue if readable.
+        await page.waitForTimeout(2000).catch(() => {});
         const readable = await page.evaluate(() => (document.body?.innerText || '').trim().length > 200).catch(() => false);
-        if (!readable) throw err;
+        if (!readable && !/interrupted by another navigation/i.test(err.message)) throw err;
         emit({ type: 'step', text: 'Page is slow to finish loading, but content is readable — continuing.' });
       }
       await page.waitForFunction(
@@ -283,6 +295,16 @@ export async function runTask(task, emit, taskId) {
         if (url === snap.url) break;
         const check = await checkPublicUrl(url);
         if (!check.ok) {
+          if (onSearchResults && !clickedResult) {
+            const first = topResult(snap);
+            if (first) {
+              emit({ type: 'step', text: `Auto: entering result "${first.text.slice(0,60)}"` });
+              history.push(`enter result ${first.href}`);
+              clickedResult = true; onSearchResults = false;
+              if (!await goto(first.href, 'Auto')) return { status: 'ask' };
+              continue;
+            }
+          }
           emit({ type: 'step', text: `Brain suggested an unusable address (${check.reason}) — answering from the current page.` });
           break;
         }
