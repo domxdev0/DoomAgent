@@ -93,7 +93,7 @@ Choose ONE next action. Reply with ONLY one JSON object:
 {"action":"scroll"}
 {"action":"done"}
 {"action":"ask","question":"..."}
-Use "done" if the page already contains enough information to answer the task. Never log in, pay, submit forms, send messages, or download files; use "ask" for those.`;
+Use "done" ONLY if you are on a real content page (not a search results page) that contains enough information. On a search results page, click a result link to enter the site. Never log in, pay, submit forms, send messages, or download files; use "ask" for those.`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const raw = await askBrain([
@@ -106,6 +106,20 @@ Use "done" if the page already contains enough information to answer the task. N
   }
   return null;
 }
+
+function topResults(snap) {
+  // Keep search-engine order (best first); skip video/social pages with no readable text.
+  const seen = new Set();
+  return snap.elements.filter(e => {
+    if (e.tag !== 'a' || !e.href || !/^https?:\/\//.test(e.href)) return false;
+    if (/(duckduckgo\.com|bing\.com|microsoft\.com|brave\.com|google\.|youtube\.com|youtu\.be|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com)/.test(e.href)) return false;
+    if (e.text.trim().length < 8 || dangerInElement(e.text)) return false;
+    if (seen.has(e.href)) return false;
+    seen.add(e.href);
+    return true;
+  });
+}
+function topResult(snap) { return topResults(snap)[0] || null; }
 
 export async function runTask(task, emit, taskId) {
   const danger = dangerInTask(task);
@@ -197,8 +211,22 @@ export async function runTask(task, emit, taskId) {
       if (!await goto(`https://search.brave.com/search?q=${encodeURIComponent(q)}`, 'Auto (search)')) return { status: 'ask' };
     }
 
-    // --- Brain-driven loop ---
+    // --- If we searched, ENTER the top result site (not just snippets) ---
     let clickedResult = false;
+    if (onSearchResults && !/^\s*(search|google)\b.*\b(results|links)\b/i.test(task)) {
+      const snap0 = await snapshot(page);
+      for (const cand of topResults(snap0).slice(0, 3)) {
+        emit({ type: 'step', text: `Auto: entering result "${cand.text.slice(0,60)}"` });
+        history.push(`enter result ${cand.href}`);
+        clickedResult = true; onSearchResults = false;
+        if (!await goto(cand.href, 'Auto')) return { status: 'ask' };
+        const readable = await page.evaluate(() => (document.body?.innerText || '').trim().length).catch(() => 0);
+        if (readable > 400) break;
+        emit({ type: 'step', text: 'That page had little readable text — trying the next result.' });
+      }
+    }
+
+    // --- Brain-driven loop ---
     let lastActionKey = '';
     for (let i = 0; i < MAX_STEPS && Date.now() < deadline; i++) {
       const snap = await snapshot(page);
@@ -208,14 +236,12 @@ export async function runTask(task, emit, taskId) {
       if (!decision) {
         emit({ type: 'step', text: 'Brain did not return a usable action — using auto fallback.' });
         if (onSearchResults && !clickedResult) {
-          const first = snap.elements.find(e => e.tag === 'a' && e.href && !/(duckduckgo\.com|bing\.com|microsoft\.com|brave\.com|google\.)/.test(e.href) && !dangerInElement(e.text));
+          const first = topResult(snap);
           if (first) {
-            emit({ type: 'step', text: `Auto: opening top result "${first.text}"` });
-            history.push(`click result ${first.text}`);
+            emit({ type: 'step', text: `Auto: entering top result "${first.text.slice(0,60)}"` });
+            history.push(`enter result ${first.href}`);
             clickedResult = true; onSearchResults = false;
-            await page.click(`[data-doom-idx="${first.i}"]`, { timeout: 10000 }).catch(() => {});
-            await page.waitForTimeout(1500);
-            await shot(page, 'Top search result');
+            if (!await goto(first.href, 'Auto')) return { status: 'ask' };
             continue;
           }
         }
@@ -231,14 +257,12 @@ export async function runTask(task, emit, taskId) {
         // On a results page with no result opened yet, open the top result
         // once for a richer answer — unless the task only asked to search.
         if (onSearchResults && !clickedResult && !/^\s*(search|google)\b.*\b(results|links)\b/i.test(task)) {
-          const first = snap.elements.find(e => e.tag === 'a' && e.href && !/(duckduckgo\.com|bing\.com|microsoft\.com|brave\.com|google\.)/.test(e.href) && !dangerInElement(e.text));
+          const first = topResult(snap);
           if (first) {
-            emit({ type: 'step', text: `Auto: opening top result "${first.text}" for detail` });
-            history.push(`click result ${first.text}`);
+            emit({ type: 'step', text: `Auto: entering top result "${first.text.slice(0,60)}" for detail` });
+            history.push(`enter result ${first.href}`);
             clickedResult = true; onSearchResults = false;
-            await page.click(`[data-doom-idx="${first.i}"]`, { timeout: 10000 }).catch(() => {});
-            await page.waitForTimeout(1500);
-            await shot(page, 'Top search result');
+            if (!await goto(first.href, 'Auto')) return { status: 'ask' };
             continue;
           }
         }
