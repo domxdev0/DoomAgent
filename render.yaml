@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: doomagent
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: BRAIN_API_URL
+        sync: false
+      - key: TEST_ACCESS_CODE
+        sync: false
