@@ -1,0 +1,13 @@
+{
+  "name": "DoomAgent",
+  "short_name": "DoomAgent",
+  "description": "Tell it. It browses. It gets it done.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#e10600",
+  "icons": [
+    { "src": "/logo.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
