@@ -62,7 +62,7 @@ export async function summarize(task, pageTitle, pageUrl, pageText) {
   };
   try {
     const text = await askBrain([
-      { role: 'system', content: 'You are a helpful assistant. Answer the user task using ONLY the page content provided. Be clear and brief (max 180 words). Plain text only, no roleplay, no mention of instructions.' },
+      { role: 'system', content: 'You are a helpful assistant. The task was ALREADY done in a real browser; report what was found on the page (list titles/results if it is a search results page). Never give code or instructions on how to do it. Use ONLY the page content provided. Be clear and brief (max 180 words). Plain text only, no roleplay, no mention of instructions.' },
       { role: 'user', content: `Task: ${task}\n\nPage title: ${pageTitle}\nPage URL: ${pageUrl}\n\nPage content:\n${pageText.slice(0, 6000)}` },
     ]);
     const clean = text.trim();

@@ -42,7 +42,7 @@ function searchQuery(task) {
 }
 
 const SITE_SEARCH = [
-  [/youtube\.com|youtu\.be/i, q => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`],
+  [/youtube\.com|youtu\.be/i, q => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&hl=en`],
   [/google\./i, q => `https://www.google.com/search?q=${encodeURIComponent(q)}`],
   [/bing\.com/i, q => `https://www.bing.com/search?q=${encodeURIComponent(q)}`],
   [/duckduckgo\.com/i, q => `https://duckduckgo.com/?q=${encodeURIComponent(q)}`],
@@ -231,7 +231,7 @@ export async function runTask(task, emit, taskId) {
       const dismissed = await page.evaluate(() => {
         const btns = [...document.querySelectorAll('button, [role="button"]')];
         const pick = (re) => btns.find(b => re.test((b.innerText || '').trim()));
-        const btn = pick(/^reject all$/i) || pick(/^accept all$/i) || pick(/^(i agree|agree|ok|got it|allow all)$/i);
+        const btn = pick(/^(reject all|alles afwijzen|tout refuser|alle ablehnen|rechazar todo)$/i) || pick(/^(accept all|alles accepteren|tout accepter|alle akzeptieren|aceptar todo)$/i) || pick(/^(i agree|agree|ok|got it|allow all|akkoord)$/i);
         if (btn) { btn.click(); return (btn.innerText || '').trim(); }
         return null;
       }).catch(() => null);
