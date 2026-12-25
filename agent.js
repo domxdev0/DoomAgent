@@ -41,6 +41,25 @@ function searchQuery(task) {
   return q || task;
 }
 
+const SITE_SEARCH = [
+  [/youtube\.com|youtu\.be/i, q => `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`],
+  [/google\./i, q => `https://www.google.com/search?q=${encodeURIComponent(q)}`],
+  [/bing\.com/i, q => `https://www.bing.com/search?q=${encodeURIComponent(q)}`],
+  [/duckduckgo\.com/i, q => `https://duckduckgo.com/?q=${encodeURIComponent(q)}`],
+  [/wikipedia\.org/i, q => `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`],
+  [/github\.com/i, q => `https://github.com/search?q=${encodeURIComponent(q)}`],
+  [/amazon\./i, q => `https://www.amazon.com/s?k=${encodeURIComponent(q)}`],
+  [/jiji\./i, q => `https://jiji.ng/?query=${encodeURIComponent(q)}`],
+];
+function siteSearchUrl(task) {
+  const m = String(task).match(/\bsearch(?:\s+for)?\s+(.+)$/i);
+  if (!m) return null;
+  const query = m[1].trim().replace(/\s+and\s+(summarize|tell me|show me|list).*$/i, '').trim();
+  if (!query) return null;
+  for (const [re, make] of SITE_SEARCH) if (re.test(task)) return { url: make(query), query };
+  return null;
+}
+
 async function snapshot(page) {
   return page.evaluate(() => {
     const els = [];
@@ -121,7 +140,11 @@ Use "done" ONLY if you are on a real content page (not a search results page) th
 function topResults(snap) {
   // Keep search-engine order (best first); skip video/social pages with no readable text.
   const seen = new Set();
-  return (snap.links || snap.elements).filter(e => {
+  const items = (snap.links || snap.elements).map(e => {
+    try { const dest = new URL(e.href).searchParams.get('uddg'); if (dest && /^https?:\/\//.test(dest)) return { ...e, href: dest }; } catch {}
+    return e;
+  });
+  return items.filter(e => {
     if ((e.tag && e.tag !== 'a') || !e.href || !/^https?:\/\//.test(e.href)) return false;
     if (/(duckduckgo\.com|bing\.com|microsoft\.com|brave\.com|google\.|youtube\.com|youtu\.be|reddit\.com|facebook\.com|instagram\.com|tiktok\.com|x\.com|twitter\.com)/.test(e.href)) return false;
     if (e.text.trim().length < 8 || dangerInElement(e.text)) return false;
@@ -205,6 +228,17 @@ export async function runTask(task, emit, taskId) {
         { timeout: 12000 }
       ).catch(() => {});
       await page.waitForTimeout(800);
+      const dismissed = await page.evaluate(() => {
+        const btns = [...document.querySelectorAll('button, [role="button"]')];
+        const pick = (re) => btns.find(b => re.test((b.innerText || '').trim()));
+        const btn = pick(/^reject all$/i) || pick(/^accept all$/i) || pick(/^(i agree|agree|ok|got it|allow all)$/i);
+        if (btn) { btn.click(); return (btn.innerText || '').trim(); }
+        return null;
+      }).catch(() => null);
+      if (dismissed) {
+        emit({ type: 'step', text: `Auto: dismissed consent wall ("${dismissed}")` });
+        await page.waitForTimeout(1800);
+      }
       await shot(page, `Opened ${check.url}`);
       return true;
     };
@@ -213,14 +247,39 @@ export async function runTask(task, emit, taskId) {
     const taskUrl = extractUrlFromTask(task);
     const wikiUrl = wikipediaUrl(task);
     let onSearchResults = false;
-    if (taskUrl) {
+    let skipBrainLoop = false;
+    const siteSearch = siteSearchUrl(task);
+    if (siteSearch) {
+      emit({ type: 'step', text: `Auto: searching the site for "${siteSearch.query}"` });
+      if (!await goto(siteSearch.url, 'Auto (site search)')) return { status: 'ask' };
+      await page.waitForTimeout(1500);
+      await shot(page, `Search results for ${siteSearch.query}`);
+      skipBrainLoop = true;
+    } else if (taskUrl) {
       if (!await goto(taskUrl, 'Auto')) return { status: 'ask' };
     } else if (wikiUrl) {
       if (!await goto(wikiUrl, 'Auto')) return { status: 'ask' };
     } else {
       const q = searchQuery(task);
       onSearchResults = true;
-      if (!await goto(`https://search.brave.com/search?q=${encodeURIComponent(q)}`, 'Auto (search)')) return { status: 'ask' };
+      const engines = [
+        `https://search.brave.com/search?q=${encodeURIComponent(q)}`,
+        `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
+        `https://www.bing.com/search?q=${encodeURIComponent(q)}`,
+      ];
+      for (const engine of engines) {
+        if (!await goto(engine, 'Auto (search)')) return { status: 'ask' };
+        const verifyClicked = await page.evaluate(() => {
+          const btn = [...document.querySelectorAll('button')].find(b => /^verify$/i.test((b.innerText || '').trim()));
+          if (btn) { btn.click(); return true; }
+          return false;
+        }).catch(() => false);
+        if (verifyClicked) await page.waitForTimeout(3500);
+        const snapTry = await snapshot(page);
+        const botWall = /verifying you're not a bot|quick check before you continue|unusual traffic|are you a robot/i.test(snapTry.text || '');
+        if (!botWall && topResults(snapTry).length) break;
+        emit({ type: 'step', text: 'That search engine blocked the browser — trying another one.' });
+      }
     }
 
     // --- If we searched, ENTER the top result site (not just snippets) ---
@@ -240,7 +299,7 @@ export async function runTask(task, emit, taskId) {
 
     // --- Brain-driven loop ---
     let lastActionKey = '';
-    for (let i = 0; i < MAX_STEPS && Date.now() < deadline; i++) {
+    for (let i = 0; !skipBrainLoop && i < MAX_STEPS && Date.now() < deadline; i++) {
       const snap = await snapshot(page);
       emit({ type: 'step', text: `Reading page: "${snap.title || snap.url}" (${snap.elements.length} clickable elements)` });
       const decision = await decideWithBrain(task, snap, history);
