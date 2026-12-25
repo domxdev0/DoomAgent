@@ -54,7 +54,7 @@ const SITE_SEARCH = [
 function siteSearchUrl(task) {
   const m = String(task).match(/\bsearch(?:\s+for)?\s+(.+)$/i);
   if (!m) return null;
-  const query = m[1].trim().replace(/\s+and\s+(summarize|tell me|show me|list).*$/i, '').trim();
+  const query = m[1].trim().replace(/\s+and\s+(summarize|tell me|show me|list|open|play|click|watch).*$/i, '').trim();
   if (!query) return null;
   for (const [re, make] of SITE_SEARCH) if (re.test(task)) return { url: make(query), query };
   return null;
