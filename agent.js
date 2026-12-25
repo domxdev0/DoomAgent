@@ -123,7 +123,7 @@ Choose ONE next action. Reply with ONLY one JSON object:
 {"action":"scroll"}
 {"action":"done"}
 {"action":"ask","question":"..."}
-Use "done" ONLY if you are on a real content page (not a search results page) that contains enough information. On a search results page, click a result link to enter the site. Never log in, pay, submit forms, send messages, or download files; use "ask" for those.`;
+YOU decide what to click — the user will not tell you. Think: what is the goal, what on this page moves toward it? If a consent/cookie wall blocks the page, click Reject all (or Accept all). If there is a search box and the task needs searching, type the query into it. If results are shown and the task asks to open/play/read a specific one, click the best-matching result yourself. If the task only asks to search/list/find, the results page is enough: use "done". Use "done" when the page contains enough information to answer. Never log in, pay, submit forms, send messages, or download files; use "ask" for those.`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const raw = await askBrain([
@@ -254,7 +254,7 @@ export async function runTask(task, emit, taskId) {
       if (!await goto(siteSearch.url, 'Auto (site search)')) return { status: 'ask' };
       await page.waitForTimeout(1500);
       await shot(page, `Search results for ${siteSearch.query}`);
-      skipBrainLoop = true;
+      /* brain loop decides next clicks itself */
     } else if (taskUrl) {
       if (!await goto(taskUrl, 'Auto')) return { status: 'ask' };
     } else if (wikiUrl) {
